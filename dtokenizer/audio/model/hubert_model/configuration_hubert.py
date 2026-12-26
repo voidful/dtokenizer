@@ -19,6 +19,9 @@ _PRESETS = {
 }
 
 
+VOCODER_FILES = ("hifigan_hubert_layer6_code100_config.json", "hifigan_hubert_layer6_code100_g_00500000")
+
+
 class _Vocoder:
     """Only fetch HiFi-GAN when decoding is requested."""
     def __init__(self, cache_dir, local_files_only):
@@ -28,9 +31,9 @@ class _Vocoder:
     def __call__(self, code):
         if self.model is None:
             from .modeling_hubert import _Code2Speech
-            config = self.file("hifigan_hubert_layer6_code100_config.json")
+            config = self.file(VOCODER_FILES[0])
             self.model = _Code2Speech(
-                tts_checkpoint=self.file("hifigan_hubert_layer6_code100_g_00500000"),
+                tts_checkpoint=self.file(VOCODER_FILES[1]),
                 model_cfg=json.loads(config.read_text(encoding="utf-8")),
             )
         # These are per-frame IDs. Duration prediction would expand repeats twice.

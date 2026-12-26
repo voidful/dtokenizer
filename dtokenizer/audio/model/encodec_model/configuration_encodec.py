@@ -4,6 +4,7 @@ import sys
 from dtokenizer.interface import BaseTokenizer
 from dtokenizer.audio.samples import mono, read_file
 
+DEFAULT_MODEL = "facebook/encodec_24khz"
 CONFIG = {
     "encodec_24k_1_5bps": 1.5,
     "encodec_24k_3bps": 3.0,
@@ -16,7 +17,7 @@ CONFIG = {
 class EncodecTokenizer(BaseTokenizer):
     sampling_rate = 24000
 
-    def __init__(self, config, *, model="facebook/encodec_24khz",
+    def __init__(self, config, *, model=DEFAULT_MODEL,
                  local_files_only=False, device="cpu"):
         if config not in CONFIG:
             raise ValueError(f"Unknown EnCodec configuration {config!r}. Choose from {list(CONFIG)}")

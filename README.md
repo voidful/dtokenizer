@@ -82,8 +82,24 @@ supply the **input** rate in Hz and write output at `tokenizer.sampling_rate`.
 
 ## Local and cached runs
 
-`--list` shows supported presets, not what is already cached. After running a
-preset online, add `--offline` to reuse its cached weights. Alternatively use
+Use `--list` to see supported presets. Before disconnecting, run the following
+checks to see which files are already on disk. No model is loaded or downloaded.
+
+```sh
+python -m dtokenizer --check-cache
+python -m dtokenizer --check-cache --config hubert_layer6_code100 --decode
+python -m dtokenizer --check-cache --config encodec_24k_6bps --model /path/to/local-checkpoint
+```
+
+With `--config` the command exits 1 for missing or invalid inputs. Without it
+you get an inventory of all CLI presets. Add `--decode` to include the vocoder
+when needed. Hub IDs use the [Hugging Face cache](https://huggingface.co/docs/huggingface_hub/en/package_reference/cache)
+via `huggingface_hub` (installed by the audio extra). A local directory works
+with standard Python. `files found` checks metadata, weight file presence and
+HuBERT asset checksums. It does not validate model tensors or installed
+dependencies. Use a short `--offline` encode for an end-to-end check.
+
+After running a preset online, add `--offline` to reuse its cached weights. Alternatively use
 `--model /path/to/local-checkpoint` for a matching Transformers directory.
 For example, a local [EnCodec 24 kHz](https://huggingface.co/facebook/encodec_24khz)
 directory needs its configuration and weights.
