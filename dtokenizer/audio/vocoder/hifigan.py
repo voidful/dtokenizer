@@ -406,7 +406,7 @@ class CodeHiFiGANVocoder(nn.Module):
             }
             model_cfg = default_vocoder_cfg
         self.model = CodeHiFiGANModel(model_cfg)
-        state_dict = torch.load(checkpoint_path, map_location=torch.device('cpu'))
+        state_dict = torch.load(checkpoint_path, map_location='cpu', weights_only=True)
         self.model.load_state_dict(state_dict["generator"])
         self.model.eval()
         if fp16:

@@ -1,16 +1,7 @@
 import math
-import os
-import nlp2
-import torch
-from dtokenizer.interface import BaseTokenizer
 
-try:
-    from semanticodec import SemantiCodec
-    from semanticodec.main import AUDIOMAE_PATCH_DURATION, SAMPLE_RATE, SEGMENT_DURATION, MEL_TARGET_LENGTH
-    from semanticodec.utils import extract_kaldi_fbank_feature
-except ImportError:
-    raise ImportError(
-        "Please install semanticodec: pip install git+https://github.com/haoheliu/SemantiCodec-inference.git")
+from dtokenizer.interface import BaseTokenizer
+from dtokenizer.audio.samples import mono
 
 CONFIG = {
     "semanticodec_25_035": (25, 32768),
@@ -21,49 +12,35 @@ CONFIG = {
 
 
 class SemanticodecTokenizer(BaseTokenizer):
+    sampling_rate = 16000
+
     def __init__(self, config):
-        self.sampling_rate = 16000
-        if config in CONFIG:
-            token_rate, semantic_vocab_size = CONFIG[config]
-            self.model = SemantiCodec(token_rate, semantic_vocab_size)
-        else:
-            raise ValueError(f"config {config} not found in {CONFIG.keys()}")
+        if config not in CONFIG:
+            raise ValueError(f"Unknown SemantiCodec configuration {config!r}. Choose from {list(CONFIG)}")
+        try:
+            from semanticodec import SemantiCodec
+        except ImportError as error:
+            raise ImportError(
+                "This optional tokenizer requires https://github.com/haoheliu/SemantiCodec-inference"
+            ) from error
+        self.model = SemantiCodec(*CONFIG[config])
 
     def encode(self, speech, sampling_rate):
-        if speech.shape[0] > 1:
-            speech = speech[0:1]
-        original_duration = speech.shape[1] / sampling_rate
-        original_duration = original_duration + (
-                AUDIOMAE_PATCH_DURATION - original_duration % AUDIOMAE_PATCH_DURATION
-        )
-        target_token_len = (
-                8 * original_duration / AUDIOMAE_PATCH_DURATION / self.stack_factor_K
-        )
-        segment_sample_length = int(sampling_rate * SEGMENT_DURATION)
-        if speech.shape[1] % segment_sample_length < segment_sample_length:
-            speech = torch.cat(
-                [
-                    speech,
-                    torch.zeros(
-                        1,
-                        int(
-                            segment_sample_length
-                            - speech.shape[1] % segment_sample_length
-                        ),
-                    ),
-                ],
-                dim=1,
-            )
+        import torch
+        from semanticodec.main import AUDIOMAE_PATCH_DURATION, SEGMENT_DURATION, MEL_TARGET_LENGTH
+        from semanticodec.utils import extract_kaldi_fbank_feature
 
-        mel_target_length = MEL_TARGET_LENGTH * int(
-            speech.shape[1] / segment_sample_length
-        )
-        mel = extract_kaldi_fbank_feature(
-            speech, sampling_rate, target_length=mel_target_length
-        )["ta_kaldi_fbank"].unsqueeze(0)
-        tokens = self.model.encoder(mel.to(self.device))
-        tokens = tokens[:, : math.ceil(target_token_len), :]
-        return tokens, None
+        waveform = torch.from_numpy(mono(speech, sampling_rate, self.sampling_rate))[None]
+        duration = waveform.shape[1] / self.sampling_rate
+        duration = math.ceil(duration / AUDIOMAE_PATCH_DURATION) * AUDIOMAE_PATCH_DURATION
+        target_len = math.ceil(8 * duration / AUDIOMAE_PATCH_DURATION / self.model.stack_factor_K)
+        segment = int(self.sampling_rate * SEGMENT_DURATION)
+        waveform = torch.nn.functional.pad(waveform, (0, -waveform.shape[1] % segment))
+        frames = MEL_TARGET_LENGTH * (waveform.shape[1] // segment)
+        mel = extract_kaldi_fbank_feature(waveform, self.sampling_rate, target_length=frames)
+        with torch.inference_mode():
+            tokens = self.model.encoder(mel["ta_kaldi_fbank"].unsqueeze(0).to(self.model.device))
+        return tokens[:, :target_len, :], None
 
     def encode_file(self, input_file):
         return self.model.encode(input_file), None

@@ -1,50 +1,119 @@
 # dtokenizer
-discretize everything into tokens
 
-## Introduction
-`dtokenizer` is a Python library designed to discretize audio files into tokens using various models. It supports models like Hubert and Encodec for tokenization.
+Turn one recording into discrete units. Use **HuBERT** for a sequence of
+speech cluster IDs, or **EnCodec** for several codebooks and a reconstruction.
+Try the [included synthetic speech clip](examples/sample.wav) first.
 
-## Installation
-To use `dtokenizer`, first ensure you have Python and pip installed. Then, install the required dependencies by running:
-```bash
-pip install -r requirements.txt
+## Start without weights
+
+From a checkout, Python 3.10+ alone can list presets and inspect the sample.
+
+```sh
+python -m dtokenizer --list
+python -m dtokenizer --inspect examples/sample.wav
 ```
 
-## Usage
+```text
+sample.wav: 16000 Hz, 1 channel(s), 52781 samples per channel, 3.30 s
+```
 
-### Hubert Tokenizer
-The Hubert tokenizer can be used to tokenize audio files into discrete tokens and then decode them back. Here's how you can use it:
+This checks file metadata. Encoding needs the audio dependencies and the
+chosen model. Use a fresh virtual environment (Python 3.12 works).
+
+```sh
+python -m pip install '.[audio]'
+python -m dtokenizer --encode examples/sample.wav --config encodec_24k_6bps --out-dir demo-encodec --decode
+python -m dtokenizer --encode examples/sample.wav --config hubert_layer6_code100 --out-dir demo-hubert --decode
+```
+
+The first run downloads weights. Both examples use CPU by default. Each writes
+`units.json` (configuration, model sample rate, shape, integer IDs) and, with
+`--decode`, `decoded.wav`. Use a **new** directory for every run. Removing
+`--decode` skips synthesis and avoids the HuBERT vocoder download.
+
+| Preset | Sample output | Decoded WAV |
+| --- | --- | --- |
+| `encodec_24k_6bps` | 8 codebooks × 248 frames, IDs 0–1023 | 79,172 samples at 24,000 Hz |
+| `hubert_layer6_code100` | 164 speech units, IDs 0–99 | 52,480 samples at 16,000 Hz |
+| `mhubert_layer11_code1000` | 164 speech units, IDs 0–999 | Encode only |
+
+The shape depends on clip length and preset. HuBERT maps to a speech
+representation. Its optional vocoder synthesizes one frame per ID and will
+change the sound. EnCodec uses lossy compression. For the sample sentence
+“Welcome to the speech recognition demo.” we used eSpeak US English at speed
+148 and resampled to 16 kHz with a short leading and trailing pause.
+
+## Python API
 
 ```python
-from dtokenizer.audio.model.hubert_model import HubertTokenizer
+from dtokenizer import EncodecTokenizer, HubertTokenizer
 import soundfile as sf
 
-ht = HubertTokenizer('hubert_layer6_code100')
-code, decodec_stuff = ht.encode_file('./sample2_22k.wav')
-wav_values = ht.decode(code)
+audio = "examples/sample.wav"
+codec = EncodecTokenizer("encodec_24k_6bps")
+codes, state = codec.encode_file(audio)
+print(tuple(codes.shape))  # (8, 248)
+reconstructed = codec.decode(state)
+sf.write("my-encodec.wav", reconstructed, codec.sampling_rate)
 
-# Write the decoded audio to a file
-sf.write('output.wav', wav_values, 16000)
+speech = HubertTokenizer("hubert_layer6_code100")
+ids, _ = speech.encode_file(audio)
+print(len(ids))  # 164
+synthesized = speech.decode(ids)
+sf.write("my-hubert.wav", synthesized, speech.sampling_rate)
 ```
 
-### Encodec Tokenizer
-Similarly, the Encodec tokenizer allows for efficient audio file tokenization. Here's an example of its usage:
+Choose fresh filenames when calling `sf.write`. It replaces existing files.
+`encode(samples, sampling_rate)` uses the same processing as `encode_file(path)`.
+Supply one mono or stereo waveform as a NumPy array or PyTorch tensor. Stereo
+channels are averaged. Float samples and signed PCM are accepted. Always
+supply the **input** rate in Hz and write output at `tokenizer.sampling_rate`.
+
+- EnCodec returns a tensor of shape `[codebooks, frames]`. Keep the **second**
+  return value for decoding. It includes frame data and the valid sample count.
+  The JSON IDs alone do not include that state. Configuration names retain their
+  historical `bps` suffix, with bandwidths 1.5, 3, 6, 12 and 24 **kbps**.
+- HuBERT returns a flat list of Python integers and `None`. Only
+  `hubert_layer6_code100` has a matching vocoder. Other configurations are
+  encode-only. A preset must be used with its matching layer, model and centers.
+- SemantiCodec remains an optional Python backend. To construct
+  `SemanticodecTokenizer` follow the [upstream installation instructions](https://github.com/haoheliu/SemantiCodec-inference).
+  Its dependencies are independent of the other two backends.
+
+## Local and cached runs
+
+`--list` shows supported presets, not what is already cached. After running a
+preset online, add `--offline` to reuse its cached weights. Alternatively use
+`--model /path/to/local-checkpoint` for a matching Transformers directory.
+For example, a local [EnCodec 24 kHz](https://huggingface.co/facebook/encodec_24khz)
+directory needs its configuration and weights.
+
+HuBERT needs a feature extractor, model and clustering file. Point
+`--assets` or `DTOKENIZER_CACHE` at a directory of auxiliary files. The default
+is `~/.cache/dtokenizer`. See [the list of URLs, names and checksums](dtokenizer/audio/model/hubert_model/assets.py).
+A missing file in offline mode gives its expected name and URL. For synthesis
+also cache the two HiFi-GAN files. Existing files with different checksums
+are rejected. The original clustering files may trigger scikit-learn
+version warnings. The code reads their centers for nearest-neighbor lookup.
 
 ```python
-import torch
-from dtokenizer.audio.model.encodec_model import EncodecTokenizer
-import torchaudio
+from dtokenizer import HubertTokenizer
 
-et = EncodecTokenizer('encodec_24k_6bps')
-code, stuff_for_decode = et.encode_file('./sample2_22k.wav')
-wav_values = et.decode(stuff_for_decode)
-
-# Save the decoded audio to a file
-torchaudio.save('output.wav', torch.from_numpy(wav_values), 22050)
+speech = HubertTokenizer(
+    "hubert_layer6_code100",
+    model="/path/to/hubert-base-ls960",
+    cache_dir="/path/to/auxiliary-files",
+    local_files_only=True,
+)
 ```
 
-## Contributing
-We welcome contributions to the `dtokenizer` project. Please feel free to submit issues or pull requests.
+Model families are [HuBERT base](https://huggingface.co/facebook/hubert-base-ls960),
+[Chinese HuBERT large](https://huggingface.co/TencentGameMate/chinese-hubert-large)
+and [multilingual HuBERT](https://huggingface.co/voidful/mhubert-base).
+Check each checkpoint’s terms for your intended use. The Python package
+itself is provided under the [MIT license](LICENSE).
 
-## License
-This project is released under the MIT License. See the LICENSE file for more details.
+## Development
+
+`python -m unittest discover -s test -v` runs offline checks without downloading
+weights. The two CLI examples above exercise the actual models.

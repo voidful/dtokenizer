@@ -1,4 +1,3 @@
-import gc
 from collections import defaultdict
 from functools import partial
 from itertools import groupby
@@ -6,19 +5,11 @@ from itertools import groupby
 import joblib
 import numpy as np
 import torch
-import torchaudio
-from sklearn.exceptions import InconsistentVersionWarning
+from dtokenizer.audio.samples import mono, read_file
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 from tqdm.contrib.concurrent import thread_map
 from transformers import Wav2Vec2FeatureExtractor, HubertModel
-from transformers import logging
-
-logging.set_verbosity_error()
-import warnings
-
-warnings.filterwarnings('ignore', category=UserWarning)
-warnings.filterwarnings("ignore", category=InconsistentVersionWarning)
 from dtokenizer.audio.utility import collate_fn_pad, chunks
 from dtokenizer.audio.vocoder.hifigan import load_hifigan
 
@@ -32,17 +23,11 @@ class SpeechDataset(Dataset):
 
     def __getitem__(self, index):
         if index < len(self.paths):
-            speech, sr = torchaudio.load(self.paths[index])
+            speech, sr = read_file(self.paths[index])
         else:
-            speech = self.input_values[index - len(self.paths)][None, :]
+            speech = self.input_values[index - len(self.paths)]
             sr = self.sampling_rate
-
-        speech = speech.mean(0)
-        if sr != self.sampling_rate:
-            resampler = torchaudio.transforms.Resample(orig_freq=sr, new_freq=self.sampling_rate)
-            speech = resampler.forward(speech.squeeze(0))
-        else:
-            speech = speech.squeeze(0)
+        speech = mono(speech, sr, self.sampling_rate)
         input_values = self.processor(speech, return_tensors="pt",
                                       sampling_rate=self.sampling_rate).input_values
         return input_values.squeeze(0)
@@ -83,9 +68,9 @@ class _Speech2Code(object):
                  chunk_sec=10,
                  worker=0,
                  return_diff=False,
-                 batch=None):
-        self.processor = Wav2Vec2FeatureExtractor.from_pretrained(hubert_model)
-        self.model = HubertModel.from_pretrained(hubert_model)
+                 batch=None, local_files_only=False, device="cpu"):
+        self.processor = Wav2Vec2FeatureExtractor.from_pretrained(hubert_model, local_files_only=local_files_only)
+        self.model = HubertModel.from_pretrained(hubert_model, local_files_only=local_files_only)
         self.model.eval()
         self.sampling_rate = sampling_rate
         self.chunk_length = sampling_rate * chunk_sec
@@ -95,39 +80,24 @@ class _Speech2Code(object):
         self.Cnorm_np = (self.C_np ** 2).sum(0, keepdims=True)
         self.worker = worker
         self.return_diff = return_diff
-        self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
-        self.C = torch.from_numpy(self.C_np)
-        self.Cnorm = torch.from_numpy(self.Cnorm_np)
-        if torch.cuda.is_available():
-            self.C = self.C.cuda()
-            self.Cnorm = self.Cnorm.cuda()
-            self.model = self.model.cuda()
-        self.max_batch = batch if batch else self.get_max_batch()
-
-    def get_max_batch(self):
-        batch = 1
-        with torch.no_grad():
-            try:
-                while True:
-                    self.model(torch.rand([batch, self.chunk_length]).cuda())
-                    batch += 2
-                    gc.collect()
-                    torch.cuda.empty_cache()
-            except:
-                pass
-        batch = max(int(batch * 0.95), 1)
-        return batch
+        self.device = torch.device(device)
+        self.C = torch.from_numpy(self.C_np).to(self.device)
+        self.Cnorm = torch.from_numpy(self.Cnorm_np).to(self.device)
+        self.model.to(self.device)
+        # A single clip should not probe the GPU until it runs out of memory.
+        self.max_batch = batch or 1
 
     def _process_feature(self, k, top_k=100, feat_norm=False, beamsearch=False, beamsize=5):
         feature = torch.cat(k, dim=0) if isinstance(k, list) else k
         if feat_norm:
             m = nn.BatchNorm1d(feature.shape[-1], affine=False).to(self.device)
             feature = m(feature)
-        dist = torch.sqrt(
+        squared = (
             feature.pow(2).sum(1, keepdim=True)
             - 2 * torch.matmul(feature, self.C)
             + self.Cnorm
         )
+        dist = squared.clamp_min(0).sqrt()
         min_dist = torch.topk(dist.detach().cpu(), top_k, dim=-1, largest=False)
         pred_ind_array = min_dist.indices.cpu().numpy()
         pred_values_array = min_dist.values.cpu().numpy()

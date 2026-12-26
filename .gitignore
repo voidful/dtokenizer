@@ -154,7 +154,6 @@ dmypy.json
 # Cython debug symbols
 cython_debug/
 
-/test/
 /test/*
 !/test/*.py
 !/test/sample2_22k.wav
