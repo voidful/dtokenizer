@@ -13,10 +13,14 @@ VOCODER = "hubert_layer6_code100"
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Before going offline, run --check-cache --config encodec_24k_6bps --decode. "
+               "Add --offline when encoding to prevent downloads.",
+    )
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--list", action="store_true", help="List configurations without loading a model")
-    action.add_argument("--check-cache", action="store_true", help="Inspect local model files without downloading")
+    action.add_argument("--list", action="store_true", help="List supported presets. Use --check-cache for local files.")
+    action.add_argument("--check-cache", action="store_true", help="List local file status. With --config, exit 1 for missing or invalid files.")
     action.add_argument("--inspect", type=Path, metavar="WAV", help="Inspect a PCM WAV without dependencies")
     action.add_argument("--encode", type=Path, metavar="FILE", help="Run HuBERT or EnCodec")
     parser.add_argument("--config", help="Preset (encoding default: encodec_24k_6bps)",

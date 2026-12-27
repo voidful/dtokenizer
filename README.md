@@ -17,8 +17,23 @@ python -m dtokenizer --inspect examples/sample.wav
 sample.wav: 16000 Hz, 1 channel(s), 52781 samples per channel, 3.30 s
 ```
 
-This checks file metadata. Encoding needs the audio dependencies and the
-chosen model. Use a fresh virtual environment (Python 3.12 works).
+`--list` shows supported configurations. `--inspect` reads the WAV header.
+To check what is already on this computer before encoding, run:
+
+```sh
+python -m dtokenizer --check-cache
+python -m dtokenizer --check-cache --config encodec_24k_6bps --decode
+```
+
+The first command lists all presets, including missing files. The second checks
+one preset and exits with code 1 if it is unavailable. Neither downloads weights.
+Without `huggingface_hub`, point `--model` at a local checkpoint directory for
+the single-preset check. A successful check covers file presence and basic checks only.
+See [local and cached runs](#local-and-cached-runs) for HuBERT and vocoder files.
+Add `--offline` when encoding to prevent downloads.
+
+Encoding needs the audio dependencies and the chosen model. Use a fresh
+virtual environment (Python 3.12 works).
 
 ```sh
 python -m pip install '.[audio]'
