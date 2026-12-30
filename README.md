@@ -4,6 +4,8 @@ Turn one recording into discrete units. Use **HuBERT** for a sequence of
 speech cluster IDs, or **EnCodec** for several codebooks and a reconstruction.
 Try the [included synthetic speech clip](examples/sample.wav) first.
 
+[Examples](examples) · [Python package](pyproject.toml) · [Dependencies](requirements.txt) · [Tests](test)
+
 ## Start without weights
 
 From a checkout, Python 3.10+ alone can list presets and inspect the sample.
